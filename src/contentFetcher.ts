@@ -223,7 +223,7 @@ export class ContentFetcher {
                             this.logHelp(problem);
 
                             if (problem.type === ContentErrorType.INVALID_PAYLOAD) {
-                                return reject(new InputError(problem as InputErrorResponse));
+                                return reject(new InputError(problem));
                             }
 
                             reject(new ContentError(problem));
