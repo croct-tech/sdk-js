@@ -387,7 +387,7 @@ describe('A tracker facade', () => {
         const trackerFacade = new TrackerFacade(tracker);
 
         function track(): void {
-            trackerFacade.track('invalidType' as ExternalEventType, {} as ExternalEventPayload<'userSignedUp'>);
+            trackerFacade.track('invalidType' as ExternalEventType, {});
         }
 
         expect(track).toThrow();
