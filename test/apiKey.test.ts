@@ -92,11 +92,14 @@ describe('An API key', () => {
         expect(() => apiKeyWithoutPrivateKey.getPrivateKey()).toThrow('The API key does not have a private key.');
     });
 
-    it('should sign a string', async () => {
+    it.each([
+        ['ES256', 'P-256', 'SHA-256'],
+        ['ES512', 'P-521', 'SHA-512'],
+    ])('should sign a string using %s', async (algorithm, namedCurve, hash) => {
         const keyPair = await crypto.subtle.generateKey(
             {
                 name: 'ECDSA',
-                namedCurve: 'P-256',
+                namedCurve: namedCurve,
             },
             true,
             ['sign', 'verify'],
@@ -105,15 +108,17 @@ describe('An API key', () => {
         const exportedKey = await crypto.subtle.exportKey('pkcs8', keyPair.privateKey);
         const localPrivateKey = Buffer.from(exportedKey).toString('base64');
 
-        const localKey = ApiKey.of(identifier, `ES256;${localPrivateKey}`);
+        const localKey = ApiKey.of(identifier, `${algorithm};${localPrivateKey}`);
         const payload = 'data';
         const signature = await localKey.sign(payload);
+
+        expect(localKey.getSigningAlgorithm()).toBe(algorithm);
 
         const verification = crypto.subtle.verify(
             {
                 name: 'ECDSA',
                 hash: {
-                    name: 'SHA-256',
+                    name: hash,
                 },
             },
             keyPair.publicKey,
