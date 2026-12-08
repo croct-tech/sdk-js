@@ -2,7 +2,7 @@ import {webcrypto} from 'crypto';
 import type {TokenHeaders, TokenPayload, TokenClaims} from '../../src/token';
 import {Token, FixedTokenProvider} from '../../src/token';
 import {ApiKey} from '../../src/apiKey';
-import {base64UrlEncode} from '../../src/base64Url';
+import {base64UrlDecode, base64UrlEncode} from '../../src/base64Url';
 
 describe('A token', () => {
     const appId = '7e9d59a9-e4b3-45d4-b1c7-48287f1e5e8a';
@@ -534,14 +534,48 @@ describe('A token', () => {
         expect(oldToken.isNewerThan(newToken)).toBeFalse();
     });
 
-    it('should sign a token', async () => {
+    it.each([
+        ['ES256', 'P-256', 'SHA-256'],
+        ['ES512', 'P-521', 'SHA-512'],
+    ])('should sign a token with %s', async (algorithm, namedCurve, hash) => {
+        const keyPair = await crypto.subtle.generateKey(
+            {
+                name: 'ECDSA',
+                namedCurve: namedCurve,
+            },
+            true,
+            ['sign', 'verify'],
+        );
+
+        const exportedKey = await crypto.subtle.exportKey('pkcs8', keyPair.privateKey);
+        const signingKey = ApiKey.of(
+            '00000000-0000-0000-0000-000000000000',
+            `${algorithm};${Buffer.from(exportedKey).toString('base64')}`,
+        );
+
         const token = Token.issue('00000000-0000-0000-0000-000000000000', 'subject', 1234567890);
-        const signedToken = await token.signedWith(apiKey);
+        const signedToken = await token.signedWith(signingKey);
 
         expect(signedToken.isSigned()).toBeTrue();
+        expect(signedToken.getAlgorithm()).toBe(algorithm);
         expect(signedToken.getSignature()).toMatch(/^[A-Za-z0-9_-]+$/);
 
-        await expect(signedToken.matchesKeyId(apiKey)).resolves.toBeTrue();
+        await expect(signedToken.matchesKeyId(signingKey)).resolves.toBeTrue();
+
+        const [encodedHeader, encodedPayload, encodedSignature] = signedToken.toString().split('.');
+        const verification = crypto.subtle.verify(
+            {
+                name: 'ECDSA',
+                hash: {
+                    name: hash,
+                },
+            },
+            keyPair.publicKey,
+            Uint8Array.from(base64UrlDecode(encodedSignature, false), char => char.charCodeAt(0)),
+            Uint8Array.from(`${encodedHeader}.${encodedPayload}`, char => char.charCodeAt(0)),
+        );
+
+        await expect(verification).resolves.toBeTrue();
     });
 
     it('should create a copy of a token with the given headers', () => {

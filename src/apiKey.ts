@@ -24,6 +24,16 @@ export class ApiKey {
                 hash: 'SHA-256',
             },
         },
+        ES512: {
+            keyAlgorithm: {
+                name: 'ECDSA',
+                namedCurve: 'P-521',
+            },
+            signatureAlgorithm: {
+                name: 'ECDSA',
+                hash: 'SHA-512',
+            },
+        },
     };
 
     private readonly identifier: string;
