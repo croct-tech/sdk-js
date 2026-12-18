@@ -98,13 +98,15 @@ export class QueuedChannel<T> implements OutputChannel<T> {
         try {
             await previous;
         } catch (error) {
-            if (error instanceof MessageDeliveryError && error.retryable) {
+            if (!(error instanceof MessageDeliveryError)) {
+                throw error;
+            }
+
+            if (error.retryable) {
                 // If the previous message failed to deliver, requeue all messages
                 // including the current one that was just enqueued
                 return this.requeue();
             }
-
-            throw error;
         }
 
         if (this.closed) {

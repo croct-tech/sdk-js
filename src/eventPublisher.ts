@@ -67,8 +67,12 @@ export enum PublishErrorType {
 export class PublishError<T extends ApiProblem = ApiProblem> extends Error {
     public readonly response: T;
 
-    public constructor(response: T) {
+    public readonly networkError: boolean;
+
+    public constructor(response: T, networkError = false) {
         super(response.title);
+
+        this.networkError = networkError;
 
         this.response = response;
 
@@ -170,7 +174,6 @@ export class EventPublisher {
             }
 
             this.fetch(body, abortController.signal, request, options)
-                .finally(() => clearTimeout(timer))
                 .then(
                     response => {
                         if (response.status === 202) {
@@ -201,16 +204,20 @@ export class EventPublisher {
                             });
                     },
                 )
+                .finally(() => clearTimeout(timer))
                 .catch(
                     error => {
                         if (!abortController.signal.aborted) {
                             reject(
-                                new PublishError({
-                                    title: formatMessage(error),
-                                    type: PublishErrorType.INTERNAL_ERROR,
-                                    detail: 'Please try again or contact Croct support if the error persists.',
-                                    status: 500, // Internal Server Error
-                                }),
+                                new PublishError(
+                                    {
+                                        title: formatMessage(error),
+                                        type: PublishErrorType.INTERNAL_ERROR,
+                                        detail: 'Please try again or contact Croct support if the error persists.',
+                                        status: 500, // Internal Server Error
+                                    },
+                                    true,
+                                ),
                             );
                         }
                     },
