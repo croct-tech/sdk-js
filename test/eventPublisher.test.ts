@@ -379,6 +379,7 @@ describe('An event publisher', () => {
         const promise = publisher.publish(request);
 
         await expect(promise).rejects.toThrowWithMessage(PublishError, title);
+        await expect(promise).rejects.toHaveProperty('networkError', false);
         await expect(promise).rejects.toHaveProperty('response', {
             title: title,
             type: PublishErrorType.INTERNAL_ERROR,
@@ -398,6 +399,7 @@ describe('An event publisher', () => {
 
         const promise = publisher.publish(request);
 
+        await expect(promise).rejects.toHaveProperty('networkError', true);
         await expect(promise).rejects.toHaveProperty('response', {
             title: 'Network error',
             type: PublishErrorType.INTERNAL_ERROR,
@@ -440,6 +442,26 @@ describe('An event publisher', () => {
         });
 
         expect(logger.error).toHaveBeenCalledWith(Help.forStatusCode(408));
+    });
+
+    it('should time out while waiting for an error response body', async () => {
+        jest.useFakeTimers();
+
+        const response = new Response(null, {status: 500});
+
+        jest.spyOn(response, 'json').mockImplementation(() => new Promise(() => {}));
+        jest.spyOn(globalThis, 'fetch').mockResolvedValue(response);
+
+        const publisher = new EventPublisher({appId: appId});
+        const pending = publisher.publish(request, {timeout: 10});
+
+        await jest.advanceTimersByTimeAsync(9);
+
+        expect(response.json).toHaveBeenCalled();
+
+        jest.advanceTimersByTime(1);
+
+        await expect(pending).rejects.toHaveProperty('response.type', PublishErrorType.TIMEOUT);
     });
 
     it('should use the default timeout if none is specified', async () => {

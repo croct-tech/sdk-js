@@ -24,6 +24,7 @@ describe('A container', () => {
     });
 
     afterEach(() => {
+        jest.useRealTimers();
         fetchMock.unmockGlobal();
     });
 
@@ -295,6 +296,92 @@ describe('A container', () => {
             newToken: thirdToken,
             oldToken: secondToken,
         });
+    });
+
+    it.each([
+        {endpoint: 'tracking', failure: 'reject'},
+        {endpoint: 'CID', failure: 'reject'},
+        {endpoint: 'tracking', failure: 'time out'},
+        {endpoint: 'CID', failure: 'time out'},
+    ])('should drain the queue when $endpoint requests $failure', async ({endpoint, failure}) => {
+        jest.useFakeTimers({doNotFake: ['setInterval', 'clearInterval']});
+
+        const request = jest.spyOn(globalThis, 'fetch');
+
+        if (failure === 'reject') {
+            request.mockRejectedValue(new TypeError('Failed to fetch'));
+        } else {
+            request.mockImplementation(() => new Promise(() => {}));
+        }
+
+        const container = new Container({
+            ...configuration,
+            clientId: endpoint === 'tracking' ? '123' : undefined,
+            logger: new NullLogger(),
+        });
+
+        const queue = container.getBeaconQueue();
+        const event = {type: 'nothingChanged', sinceTime: 0} as const;
+
+        queue.push(JSON.stringify({payload: event, timestamp: 1, context: {}}));
+
+        const tracker = container.getTracker();
+        const pending = Promise.allSettled([tracker.track(event), tracker.track(event)]);
+        const {flushed} = tracker;
+
+        await jest.advanceTimersByTimeAsync(failure === 'reject' ? 6000 : 36_000);
+
+        expect(request).toHaveBeenCalledTimes(3);
+        expect(queue.isEmpty()).toBe(true);
+        expect(tracker.isSuspended()).toBe(false);
+
+        await expect(pending).resolves.toEqual([
+            {status: 'rejected', reason: expect.objectContaining({retryable: false})},
+            {status: 'rejected', reason: expect.objectContaining({retryable: false})},
+        ]);
+        await expect(flushed).resolves.toBeUndefined();
+        await expect(tracker.track(event)).rejects.toThrow('Tracking appears to be blocked.');
+
+        expect(request).toHaveBeenCalledTimes(3);
+        expect(queue.isEmpty()).toBe(true);
+
+        await jest.advanceTimersByTimeAsync(60_000);
+
+        request.mockImplementation(() => Promise.resolve(new Response('123')));
+
+        await expect(tracker.track(event)).resolves.toEqual(event);
+        await container.dispose();
+    });
+
+    it('should preserve queued events while offline and reset failures on HTTP responses', async () => {
+        jest.useFakeTimers({doNotFake: ['setInterval', 'clearInterval']});
+
+        const online = jest.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+        const request = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
+        const container = new Container({...configuration, clientId: '123', logger: new NullLogger()});
+        const event = {type: 'nothingChanged', sinceTime: 0} as const;
+        const pending = container.getTracker().track(event);
+
+        await jest.advanceTimersByTimeAsync(6000);
+
+        online.mockReturnValue(true);
+
+        await jest.advanceTimersByTimeAsync(6000);
+
+        request.mockResolvedValueOnce(new Response(null, {status: 503}));
+
+        await jest.advanceTimersByTimeAsync(9000);
+
+        expect(container.getBeaconQueue().length()).toBe(1);
+
+        request.mockResolvedValueOnce(new Response());
+
+        await jest.advanceTimersByTimeAsync(3000);
+        await expect(pending).resolves.toEqual(event);
+
+        expect(container.getBeaconQueue().isEmpty()).toBe(true);
+
+        await container.dispose();
     });
 
     it('should flush the beacon queue on initialization', async () => {

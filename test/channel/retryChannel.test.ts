@@ -122,6 +122,23 @@ describe('A retry channel', () => {
         expect(outputChannel.publish).toHaveBeenCalledTimes(2);
     });
 
+    it('should stop retrying if a later attempt fails permanently', async () => {
+        const failure = MessageDeliveryError.nonRetryable('Blocked');
+        const publish = jest.fn()
+            .mockRejectedValueOnce(MessageDeliveryError.retryable('Unavailable'))
+            .mockRejectedValueOnce(failure)
+            .mockResolvedValue(undefined);
+
+        const channel = new RetryChannel({
+            channel: {publish: publish, close: jest.fn()},
+            retryPolicy: new MaxAttemptsPolicy(0, 3),
+        });
+
+        await expect(channel.publish('ping')).rejects.toBe(failure);
+
+        expect(publish).toHaveBeenCalledTimes(2);
+    });
+
     it('should not retry if an error is not retryable', async () => {
         const outputChannel: OutputChannel<string> = {
             close: jest.fn().mockResolvedValue(undefined),
