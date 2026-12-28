@@ -176,7 +176,25 @@ describe('A queued channel', () => {
         expect(outputChannel.publish).toHaveBeenCalledTimes(2);
     });
 
-    it('should require a flush after a failed, non-retryable message', async () => {
+    it('should continue delivering queued messages after a permanent delivery failure', async () => {
+        const failure = MessageDeliveryError.nonRetryable('Rejected');
+        const publish = jest.fn()
+            .mockRejectedValueOnce(failure)
+            .mockResolvedValue(undefined);
+        const queue = new InMemoryQueue<string>();
+        const channel = new QueuedChannel({publish: publish, close: jest.fn()}, queue);
+
+        const first = channel.publish('foo');
+        const second = channel.publish('bar');
+
+        await expect(first).rejects.toBe(failure);
+        await expect(second).resolves.toBeUndefined();
+
+        expect(publish.mock.calls).toEqual([['foo'], ['bar']]);
+        expect(queue.isEmpty()).toBe(true);
+    });
+
+    it('should require a flush after an unexpected error', async () => {
         const logger: Logger = {
             debug: jest.fn(),
             info: jest.fn(),

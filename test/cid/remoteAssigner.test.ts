@@ -29,6 +29,8 @@ describe('A remote CID assigner', () => {
     });
 
     afterEach(() => {
+        jest.useRealTimers();
+        jest.restoreAllMocks();
         fetchMock.unmockGlobal();
     });
 
@@ -49,6 +51,30 @@ describe('A remote CID assigner', () => {
         });
 
         await expect(cachedAssigner.assignCid()).rejects.toThrow('Failed to assign CID: service Unavailable');
+    });
+
+    it('should abort a stalled assignment and allow a fresh request after timeout', async () => {
+        jest.useFakeTimers();
+
+        const request = jest.spyOn(globalThis, 'fetch')
+            .mockImplementationOnce(() => new Promise(() => {}))
+            .mockResolvedValueOnce(new Response('123'));
+
+        const assigner = new RemoteAssigner(ENDPOINT);
+        const pending = assigner.assignCid();
+
+        expect(assigner.assignCid()).toBe(pending);
+
+        jest.advanceTimersByTime(10_000);
+
+        await expect(pending).rejects.toHaveProperty('name', 'TimeoutError');
+
+        expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true);
+
+        await expect(assigner.assignCid()).resolves.toBe('123');
+
+        expect(request).toHaveBeenCalledTimes(2);
+        expect(jest.getTimerCount()).toBe(0);
     });
 
     it('should not assign CIDs concurrently', async () => {

@@ -245,6 +245,7 @@ export class Container {
                         publisher: new EventPublisher({
                             appId: appId,
                             baseEndpointUrl: trackerBaseEndpointUrl,
+                            defaultTimeout: 10_000,
                             logger: channelLogger,
                         }),
                         cidAssigner: this.getCidAssigner(),

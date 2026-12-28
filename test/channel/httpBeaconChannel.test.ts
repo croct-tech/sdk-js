@@ -1,7 +1,7 @@
 import fetchMock from '@fetch-mock/jest';
 import {HttpBeaconChannel, MessageDeliveryError} from '../../src/channel';
 import type {Logger} from '../../src/logging';
-import {FixedAssigner} from '../../src/cid';
+import {FixedAssigner, RemoteAssigner} from '../../src/cid';
 import type {Beacon} from '../../src/trackingEvents';
 import {Token} from '../../src/token';
 import {CLIENT_LIBRARY} from '../../src/constants';
@@ -229,6 +229,63 @@ describe('An HTTP beacon channel', () => {
         await expect(promise).rejects.toHaveProperty('retryable', false);
 
         expect(logger.error).toHaveBeenCalledWith('Beacon rejected with non-retryable status: Bad Request');
+    });
+
+    it.each([
+        [403, false],
+        [503, true],
+    ])('should respect the retry policy for CID status %i', async (status, retryable) => {
+        const endpoint = 'https://example.com/cid';
+
+        fetchMock.mockGlobal().route(endpoint, status);
+
+        const channel = new HttpBeaconChannel({
+            publisher: createPublisher(),
+            cidAssigner: new RemoteAssigner(endpoint),
+        });
+
+        const pending = channel.publish({
+            id: 'receipt-id',
+            message: JSON.stringify({payload: {type: 'nothingChanged', sinceTime: 0}, timestamp: 1}),
+        });
+
+        await expect(pending).rejects.toHaveProperty('retryable', retryable);
+    });
+
+    it('should pause only after consecutive network failures and resume after a minute', async () => {
+        jest.useFakeTimers();
+
+        const publisher = createPublisher();
+        const failure = new TypeError('Failed to fetch');
+        const publish = jest.spyOn(publisher, 'publish')
+            .mockRejectedValueOnce(failure)
+            .mockRejectedValueOnce(failure)
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValue(failure);
+
+        const channel = new HttpBeaconChannel({publisher: publisher, cidAssigner: cidAssigner});
+        const beacon = {
+            id: 'receipt-id',
+            message: JSON.stringify({payload: {type: 'nothingChanged', sinceTime: 0}, timestamp: 1}),
+        };
+
+        await expect(channel.publish(beacon)).rejects.toHaveProperty('retryable', true);
+        await expect(channel.publish(beacon)).rejects.toHaveProperty('retryable', true);
+        await expect(channel.publish(beacon)).resolves.toBeUndefined();
+        await expect(channel.publish(beacon)).rejects.toHaveProperty('retryable', true);
+        await expect(channel.publish(beacon)).rejects.toHaveProperty('retryable', true);
+        await expect(channel.publish(beacon)).rejects.toHaveProperty('retryable', false);
+
+        jest.advanceTimersByTime(59_999);
+
+        await expect(channel.publish(beacon)).rejects.toHaveProperty('retryable', false);
+
+        expect(publish).toHaveBeenCalledTimes(6);
+
+        jest.advanceTimersByTime(1);
+        publish.mockResolvedValueOnce(undefined);
+
+        await expect(channel.publish(beacon)).resolves.toBeUndefined();
     });
 
     it('should report a retryable error if publishing fails unexpectedly', async () => {

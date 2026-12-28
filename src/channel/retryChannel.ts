@@ -36,13 +36,14 @@ export class RetryChannel<T> implements OutputChannel<T> {
     }
 
     public async retry(message: T, error: unknown): Promise<void> {
-        if (error instanceof MessageDeliveryError && !error.retryable) {
-            throw error;
-        }
-
+        let failure = error;
         let attempt = 0;
 
-        while (this.retryPolicy.shouldRetry(attempt, message, error)) {
+        while (!(failure instanceof MessageDeliveryError) || failure.retryable) {
+            if (!this.retryPolicy.shouldRetry(attempt, message, failure)) {
+                throw MessageDeliveryError.nonRetryable('Maximum retry attempts reached.');
+            }
+
             if (this.closed) {
                 throw MessageDeliveryError.retryable('Connection deliberately closed.');
             }
@@ -80,12 +81,13 @@ export class RetryChannel<T> implements OutputChannel<T> {
 
             try {
                 return await this.channel.publish(message);
-            } catch {
+            } catch (cause) {
+                failure = cause;
                 attempt += 1;
             }
         }
 
-        throw MessageDeliveryError.nonRetryable('Maximum retry attempts reached.');
+        throw failure;
     }
 
     public close(): Promise<void> {

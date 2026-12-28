@@ -4,6 +4,16 @@ import {formatCause} from '../error';
 import type {CidAssigner} from './assigner';
 import {CLIENT_LIBRARY} from '../constants';
 
+export class CidAssignmentError extends Error {
+    public readonly status: number;
+
+    public constructor(response: Response) {
+        super(`Failed to assign CID: ${formatCause(response.statusText)}`);
+
+        this.status = response.status;
+    }
+}
+
 export class RemoteAssigner implements CidAssigner {
     private readonly logger: Logger;
 
@@ -18,7 +28,21 @@ export class RemoteAssigner implements CidAssigner {
 
     public assignCid(currentCid?: string): Promise<string> {
         if (this.pending === undefined) {
-            this.pending = this.fetchCid(currentCid).finally(() => {
+            const controller = new AbortController();
+            let timer: number;
+
+            const timeout = new Promise<never>((_, reject) => {
+                timer = setTimeout(
+                    () => {
+                        reject(new DOMException('Client ID assignment timed out.', 'TimeoutError'));
+                        controller.abort();
+                    },
+                    10_000,
+                );
+            });
+
+            this.pending = Promise.race([this.fetchCid(controller.signal, currentCid), timeout]).finally(() => {
+                clearTimeout(timer);
                 this.pending = undefined;
             });
         }
@@ -26,9 +50,10 @@ export class RemoteAssigner implements CidAssigner {
         return this.pending;
     }
 
-    private async fetchCid(currentCid?: string): Promise<string> {
+    private async fetchCid(signal: AbortSignal, currentCid?: string): Promise<string> {
         const options: RequestInit = {
             method: 'GET',
+            signal: signal,
             credentials: 'include',
             headers: {
                 'X-Client-Library': CLIENT_LIBRARY,
@@ -44,7 +69,7 @@ export class RemoteAssigner implements CidAssigner {
         const response = await fetch(endpoint, options);
 
         if (!response.ok) {
-            const error = new Error(`Failed to assign CID: ${formatCause(response.statusText)}`);
+            const error = new CidAssignmentError(response);
 
             this.logger.error(error.message);
 
